@@ -5,7 +5,6 @@ set -euo pipefail
 #   sudo ./setup.sh <username> <port> [public_key_url] [sshd_conf_url]
 #   or set USERNAME, SSH_PORT, PUBLIC_KEY_URL, USERNAME_SSHD_CONF_URL in the environment.
 # The URLs are optional and default to the current public repo files.
-# NOTE: the hosted sshd config contains an "AllowUsers <username>" line — keep it in sync with USERNAME.
 USERNAME="${1:-${USERNAME:-}}"
 SSH_PORT="${2:-${SSH_PORT:-}}"
 PUBLIC_KEY_URL="${3:-${PUBLIC_KEY_URL:-https://raw.githubusercontent.com/Ezhvtumane/scripts/refs/heads/main/public/keys}}"
@@ -54,7 +53,7 @@ install -m 0755 -d /etc/apt/keyrings
 curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
 chmod a+r /etc/apt/keyrings/docker.asc
 
-CODENAME=$(. /etc/os-release && echo "${VERSION_CODENAME:-bookworm}")
+CODENAME=$(. /etc/os-release && echo "${VERSION_CODENAME:-trixie}")
 ARCH=$(dpkg --print-architecture)
 
 tee /etc/apt/sources.list.d/docker.sources >/dev/null <<EOF
@@ -70,8 +69,9 @@ apt-get update
 
 # 3. Install Docker and packages
 apt-get install -y docker-ce docker-ce-cli containerd.io \
-    docker-buildx-plugin docker-compose-plugin htop git
+    docker-buildx-plugin docker-compose-plugin htop git vnstat btop nethogs
 systemctl enable --now docker
+systemctl enable --now vnstat
 
 # 4. Create and activate swap (skip if already configured and active)
 SWAPFILE=/swapfile
@@ -173,6 +173,16 @@ shopt -u nullglob
 # Prepend so the directive sits outside any Match block in the downloaded file.
 sed -i "1i Port ${SSH_PORT}" "$USERNAME_CONF"
 chmod 644 "$USERNAME_CONF"
+
+# Open the new port in UFW before sshd switches to it; remove the old SSH rule.
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
+    ufw allow "${SSH_PORT}/tcp"
+    ufw delete allow 22/tcp 2>/dev/null || true
+    ufw delete allow OpenSSH 2>/dev/null || true
+    echo "UFW: allowed ${SSH_PORT}/tcp and removed default SSH (22) rules"
+else
+    echo "UFW not active/installed — open TCP ${SSH_PORT} in the hoster firewall separately"
+fi
 
 sshd -t
 systemctl reload ssh
